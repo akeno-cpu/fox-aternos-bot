@@ -1,16 +1,18 @@
 FROM node:20-bookworm-slim
 
-ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
-    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
+ENV PUPPETEER_CACHE_DIR=/app/.cache/puppeteer \
     PUPPETEER_HEADLESS=true \
     PUPPETEER_DATA_DIR=/data/puppeteer-profile \
+    PUPPETEER_TEMP_DIR=/tmp/puppeteer \
+    CHROME_CRASH_HANDLER=0 \
+    HOME=/tmp \
+    TMPDIR=/tmp/puppeteer \
     NODE_ENV=production
 
 WORKDIR /app
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        chromium \
         fonts-liberation \
         libnss3 \
         libatk-bridge2.0-0 \
@@ -19,12 +21,25 @@ RUN apt-get update \
         libgbm1 \
         libasound2 \
         ca-certificates \
+        libx11-xcb1 \
+        libxcomposite1 \
+        libxcursor1 \
+        libxdamage1 \
+        libxi6 \
+        libxrandr2 \
+        libxss1 \
+        libxtst6 \
+        wget \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /data/puppeteer-profile \
-    && chown -R node:node /data
+    && mkdir -p /data/puppeteer-profile /tmp/puppeteer/crashpad /tmp/.org.chromium.Chromium \
+    && chmod 700 /tmp/puppeteer /tmp/puppeteer/crashpad /tmp/.org.chromium.Chromium \
+    && chown -R node:node /data /tmp/puppeteer /tmp/.org.chromium.Chromium
 
 COPY package*.json ./
-RUN npm install --omit=dev
+RUN npm install --omit=dev \
+    && npx puppeteer browsers install chrome \
+    && mkdir -p /app/.cache/puppeteer \
+    && chown -R node:node /app/.cache/puppeteer
 
 COPY --chown=node:node . .
 

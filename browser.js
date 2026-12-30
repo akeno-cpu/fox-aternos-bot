@@ -24,10 +24,29 @@ async function launchBrowser() {
   const userDataDir = getUserDataDir();
   console.log(`🌐 Launching Chromium with profile "${userDataDir}".`);
 
-  const headless = process.env.PUPPETEER_HEADLESS === 'false' ? false : 'new';
+  const headless = process.env.PUPPETEER_HEADLESS === 'false' ? false : true;
+
+  const chromiumTempDir = process.env.PUPPETEER_TEMP_DIR || '/tmp/puppeteer';
+  fs.mkdirSync(chromiumTempDir, { recursive: true });
+  fs.chmodSync(chromiumTempDir, 0o700);
+  const crashpadDir = `${chromiumTempDir}/crashpad`;
+  fs.mkdirSync(crashpadDir, { recursive: true });
+  fs.chmodSync(crashpadDir, 0o700);
+
+  process.env.HOME = process.env.HOME || '/tmp';
+  process.env.TMPDIR = chromiumTempDir;
+  process.env.CHROME_CRASH_HANDLER = '0';
+
+  if (process.env.PUPPETEER_CACHE_DIR) {
+    delete process.env.PUPPETEER_EXECUTABLE_PATH;
+  }
+
+  const executableOverride = process.env.PUPPETEER_EXECUTABLE_PATH?.trim();
+  const resolvedExecutable = executableOverride || await puppeteer.executablePath();
+  console.log(`🧭 Chromium executable: ${resolvedExecutable}`);
 
   return puppeteer.launch({
-    executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || '/usr/bin/chromium',
+    executablePath: resolvedExecutable,
     headless,
     userDataDir,
     args: [
@@ -35,7 +54,11 @@ async function launchBrowser() {
       '--disable-setuid-sandbox',
       '--disable-dev-shm-usage',
       '--disable-gpu',
-      '--no-zygote',
+      '--disable-software-rasterizer',
+      '--disable-crash-reporter',
+      '--disable-breakpad',
+      '--disable-crashpad',
+      '--disable-features=Crashpad',
       '--window-size=1280,720',
     ],
     defaultViewport: { width: 1280, height: 720 },
