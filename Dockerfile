@@ -35,17 +35,18 @@ RUN apt-get update \
     && chmod 700 /tmp/puppeteer /tmp/puppeteer/crashpad /tmp/.org.chromium.Chromium \
     && chown -R node:node /data /tmp/puppeteer /tmp/.org.chromium.Chromium
 
-ARG BUILD_ID=2026-12-30-containers-v2
+ARG BUILD_ID=container-chrome-headless-15eeec1
 ENV BUILD_ID=$BUILD_ID
 
 COPY package*.json ./
 RUN npm install --omit=dev \
     && npm cache clean --force \
     && npx puppeteer browsers install chrome-headless-shell \
-    && npx puppeteer browsers install chrome \
+    && find /app/.cache/puppeteer/chrome-headless-shell -type f -name chrome-headless-shell -perm /111 \
     && mkdir -p /app/.cache/puppeteer /tmp/puppeteer/crashpad \
     && chmod -R 700 /tmp/puppeteer \
-    && chown -R node:node /app/.cache/puppeteer /tmp/puppeteer
+    && chown -R node:node /app/.cache/puppeteer /tmp/puppeteer \
+    && echo "Docker build $BUILD_ID: Chrome Headless Shell installed"
 
 COPY --chown=node:node . .
 

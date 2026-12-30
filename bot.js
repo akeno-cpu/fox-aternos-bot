@@ -384,3 +384,6 @@ if (!process.env.DISCORD_TOKEN) {
     client.destroy();
   });
 }
+
+console.log(`📦 Docker build: ${process.env.BUILD_ID || 'source checkout'}`);
+console.log(`🧭 Puppeteer cache: ${process.env.PUPPETEER_CACHE_DIR || 'default'} `);
