@@ -1,169 +1,25 @@
-// Updated bot.js for Aternos Discord bot with vignette handling and improved server status polling
-const { Client, GatewayIntentBits } = require('discord.js');
-const puppeteer = require('puppeteer-core');
+const {
+  Client,
+  EmbedBuilder,
+  Events,
+  GatewayIntentBits,
+  REST,
+  Routes,
+  SlashCommandBuilder,
+  WebhookClient,
+} = require('discord.js');
+const { launchBrowser } = require('./browser');
 require('dotenv').config();
 
-function delay(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-async function startAternosServer(message) {
-  let browser;
-  let statusMessage;
-  try {
-    statusMessage = await message.reply('⏳ Connecting to Aternos and starting the server...');
-
-    browser = await puppeteer.launch({
-      headless: false,
-      executablePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-      userDataDir: './puppeteer-profile',
-      args: ['--no-sandbox', '--disable-setuid-sandbox'],
-      defaultViewport: null
-    });
-
-    const page = await browser.newPage();
-    await page.setRequestInterception(true);
-    page.on('request', req => {
-      if (["image", "stylesheet", "font"].includes(req.resourceType())) {
-        req.abort();
-      } else {
-        req.continue();
-      }
-    });
-
-    await page.goto('https://aternos.org/go/', { waitUntil: 'domcontentloaded', timeout: 60000 });
-
-    // Handle login or redirect
-    const alreadyLoggedIn = await page.$('a[href="/servers/"]');
-    if (alreadyLoggedIn) {
-      await alreadyLoggedIn.click();
-    } else {
-      const loginFrame = page.frames().find(f => f.url().includes('aternos'));
-      if (!loginFrame) throw new Error('Login frame not found');
-
-      await loginFrame.waitForSelector('input#user', { timeout: 5000 });
-      await loginFrame.type('input#user', process.env.ATERNOS_USER, { delay: 50 });
-      await loginFrame.type('input#password', process.env.ATERNOS_PASS, { delay: 50 });
-      await loginFrame.click('button[type="submit"]');
-      try {
-        await page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 30000 });
-      } catch {
-        console.log('⚠️ Login navigation timeout, continuing.');
-      }
-    }
-
-    await page.goto('https://aternos.org/servers/', { waitUntil: 'domcontentloaded', timeout: 60000 });
-
-    const serverSelector = 'div.server-body';
-    await page.waitForSelector(serverSelector, { timeout: 15000 });
-    await page.click(serverSelector);
-
-    await page.waitForSelector('#start', { timeout: 20000 });
-
-    await handleGoogleVignette(page);
-    await clickStartButton(page);
-    await handleDialogs(page);
-    await handleAdStartPopup(page);
-
-    await delay(15000);
-
-    const info = await getServerInfo(page);
-    await statusMessage.edit(`✅ Server started!
-**Status:** ${info.status}
-**IP:** \`${info.ip}\`
-**Players:** ${info.players}
-**Version:** ${info.version}`);
-  } catch (err) {
-    console.error('Error starting Aternos server:', err);
-    if (statusMessage) await statusMessage.edit('❌ Failed to start Aternos server. Check logs for details.');
-  } finally {
-    if (browser) await browser.close();
-  }
-}
-
-async function handleGoogleVignette(page) {
-  try {
-    const frame = page.frames().find(f => f.url().includes('google_vignette'));
-    if (frame) {
-      await page.evaluate(() => {
-        const el = document.querySelector('#google_vignette');
-        if (el) el.remove();
-      });
-      console.log('🛑 Dismissed #google_vignette');
-    }
-  } catch (e) {
-    console.log('No vignette to dismiss.');
-  }
-}
-
-async function clickStartButton(page) {
-  const startButton = await page.$('#start');
-  if (startButton) {
-    await startButton.click();
-    console.log('✅ Clicked start button.');
-  } else {
-    throw new Error('❌ Start button not found.');
-  }
-}
-
-async function handleDialogs(page) {
-  try {
-    const dialogSelector = 'dialog.alert.alert-danger';
-    const isDialog = await page.$(dialogSelector);
-    if (isDialog) {
-      await page.click('dialog.alert.alert-danger button.btn.btn-danger');
-      console.log('🛑 Dismissed alert-danger dialog');
-    }
-  } catch (e) {
-    console.log('No alert-danger dialog found.');
-  }
-}
-
-async function handleAdStartPopup(page) {
-  try {
-    const adDialog = await page.$('dialog.alert.alert-success');
-    if (adDialog) {
-      const startBtn = await page.$('dialog.alert.alert-success button.btn-success');
-      if (startBtn) {
-        await startBtn.click();
-        console.log('📺 Started advertisement server dialog');
-      }
-    }
-  } catch (e) {
-    console.log('No advertisement dialog found.');
-  }
-}
-
-async function getServerInfo(page) {
-  const maxAttempts = 30; // ~60 seconds (30 * 2s)
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    try {
-      const statusText = await page.evaluate(() => {
-        if (document.querySelector('div.status.online')) return 'Online';
-        if (document.querySelector('div.status.offline')) return 'Offline';
-        if (document.querySelector('div.status.loading')) return 'Loading';
-        if (document.querySelector('div.status.preparing')) return 'Preparing';
-        if (document.querySelector('div.status.queue')) return 'In Queue';
-        return 'Unknown';
-      });
-
-      const ip = await page.$eval('span#ip', el => el.textContent.trim()).catch(() => 'N/A');
-      const players = await page.$eval('div.live-status-box-value.js-players', el => el.textContent.trim()).catch(() => 'N/A');
-      const version = await page.$eval('span#version', el => el.textContent.trim()).catch(() => 'N/A');
-
-      if (statusText === 'Online' || statusText === 'Offline') {
-        return { status: statusText, ip, players, version };
-      }
-
-      console.log(`🔄 Waiting for server to finish starting... (Attempt ${attempt + 1})`);
-      await delay(2000);
-    } catch (err) {
-      console.log('⚠️ Error while checking server info:', err);
-    }
-  }
-
-  return { status: 'Timeout', ip: 'N/A', players: 'N/A', version: 'N/A' };
-}
+const ATERNOS_GO_URL = 'https://aternos.org/go/';
+const ATERNOS_SERVERS_URL = 'https://aternos.org/servers/';
+const activeBrowsers = new Set();
+let actionQueue = Promise.resolve();
+const slashCommands = [
+  new SlashCommandBuilder().setName('start').setDescription('Start the Aternos server'),
+  new SlashCommandBuilder().setName('stop').setDescription('Stop the Aternos server'),
+  new SlashCommandBuilder().setName('status').setDescription('Show Aternos server status'),
+];
 
 const client = new Client({
   intents: [
@@ -173,15 +29,310 @@ const client = new Client({
   ],
 });
 
-client.once('ready', () => {
-  console.log(`🤖 Logged in as ${client.user.tag}`);
-});
+const webhookId = process.env.WEBHOOK_ID?.trim();
+const webhookToken = process.env.WEBHOOK_TOKEN?.trim();
+let statusWebhook;
 
-client.on('messageCreate', async message => {
-  if (message.author.bot) return;
-  if (message.content.trim().toLowerCase() === '!start') {
-    await startAternosServer(message);
+if (webhookId && webhookToken) {
+  statusWebhook = new WebhookClient({ id: webhookId, token: webhookToken });
+} else if (webhookId || webhookToken) {
+  console.error('⚠️ WEBHOOK_ID and WEBHOOK_TOKEN must both be set; webhook updates are disabled.');
+} else {
+  console.warn('ℹ️ WEBHOOK_ID and WEBHOOK_TOKEN are not set; webhook updates are disabled.');
+}
+
+function delay(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function closeBrowser(browser, reason) {
+  try {
+    await browser.close();
+  } catch (error) {
+    console.error(`⚠️ Could not close Chromium${reason ? ` (${reason})` : ''}:`, error);
+  }
+}
+
+async function ensureAternosLogin(page) {
+  await page.goto(ATERNOS_SERVERS_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  if (await page.$('div.server-body')) {
+    console.log('🔐 Reusing the persisted Aternos login session.');
+    return;
+  }
+
+  await page.goto(ATERNOS_GO_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  const alreadyLoggedIn = await page.$('a[href="/servers/"]');
+  if (alreadyLoggedIn) {
+    console.log('🔐 Aternos session is already logged in.');
+    await alreadyLoggedIn.click();
+  } else {
+    const loginFrame = page.frames().find(frame => frame.url().includes('aternos'));
+    if (!loginFrame) throw new Error('Aternos login form was not found.');
+
+    const usernameInput = await loginFrame.$('input#user');
+    if (!usernameInput) throw new Error('Aternos login form is missing its username field.');
+
+    if (!process.env.ATERNOS_USER || !process.env.ATERNOS_PASS) {
+      throw new Error('No persisted Aternos session found. Set ATERNOS_USER and ATERNOS_PASS.');
+    }
+
+    console.log('🔐 No persisted session found; signing in with configured Aternos credentials.');
+    await loginFrame.type('input#user', process.env.ATERNOS_USER, { delay: 50 });
+    await loginFrame.type('input#password', process.env.ATERNOS_PASS, { delay: 50 });
+    await loginFrame.click('button[type="submit"]');
+
+    try {
+      await page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 30000 });
+    } catch (error) {
+      console.warn('⚠️ Aternos login navigation timed out; checking the session on the server page.');
+    }
+  }
+
+  await page.goto(ATERNOS_SERVERS_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForSelector('div.server-body', { timeout: 20000 });
+  console.log('✅ Aternos login session is ready.');
+}
+
+async function openServerPage(page) {
+  const serverSelector = 'div.server-body';
+  await page.waitForSelector(serverSelector, { timeout: 20000 });
+  await page.click(serverSelector);
+  await page.waitForSelector('#start, #stop', { timeout: 20000 });
+}
+
+async function handleGoogleVignette(page) {
+  try {
+    const frame = page.frames().find(item => item.url().includes('google_vignette'));
+    if (frame) {
+      await page.evaluate(() => {
+        const element = document.querySelector('#google_vignette');
+        if (element) element.remove();
+      });
+      console.log('🛑 Dismissed #google_vignette.');
+    }
+  } catch (error) {
+    console.warn('⚠️ Could not dismiss the Google vignette:', error.message);
+  }
+}
+
+async function handleDialogs(page) {
+  try {
+    const dialogSelector = 'dialog.alert.alert-danger';
+    if (await page.$(dialogSelector)) {
+      await page.click('dialog.alert.alert-danger button.btn.btn-danger');
+      console.log('🛑 Dismissed the Aternos alert dialog.');
+    }
+  } catch (error) {
+    console.warn('⚠️ Could not handle the Aternos alert dialog:', error.message);
+  }
+}
+
+async function handleAdStartPopup(page) {
+  try {
+    const adDialog = await page.$('dialog.alert.alert-success');
+    if (adDialog) {
+      const startButton = await page.$('dialog.alert.alert-success button.btn-success');
+      if (startButton) {
+        await startButton.click();
+        console.log('📺 Confirmed the Aternos advertisement dialog.');
+      }
+    }
+  } catch (error) {
+    console.warn('⚠️ Could not handle the Aternos advertisement dialog:', error.message);
+  }
+}
+
+async function readServerInfo(page, maxAttempts = 1, expectedStatus) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const status = await page.evaluate(() => {
+      if (document.querySelector('div.status.online')) return 'Online';
+      if (document.querySelector('div.status.offline')) return 'Offline';
+      if (document.querySelector('div.status.loading')) return 'Loading';
+      if (document.querySelector('div.status.preparing')) return 'Preparing';
+      if (document.querySelector('div.status.queue')) return 'In Queue';
+      return 'Unknown';
+    });
+
+    const ip = await page.$eval('span#ip', element => element.textContent.trim()).catch(() => 'N/A');
+    const players = await page.$eval('div.live-status-box-value.js-players', element => element.textContent.trim()).catch(() => 'N/A');
+    const version = await page.$eval('span#version', element => element.textContent.trim()).catch(() => 'N/A');
+
+    const reachedExpectedStatus = expectedStatus && status === expectedStatus;
+    const reachedStableStatus = !expectedStatus && (status === 'Online' || status === 'Offline');
+    if (reachedExpectedStatus || reachedStableStatus || attempt === maxAttempts - 1) {
+      return { status, ip, players, version };
+    }
+
+    console.log(`🔄 Waiting for server status (attempt ${attempt + 1}/${maxAttempts}).`);
+    await delay(2000);
+  }
+
+  throw new Error('Unable to read Aternos server status.');
+}
+
+async function executeAternosAction(action) {
+  const browser = await launchBrowser();
+  activeBrowsers.add(browser);
+
+  try {
+    const page = await browser.newPage();
+    await page.setRequestInterception(true);
+    page.on('request', request => {
+      if (['image', 'stylesheet', 'font'].includes(request.resourceType())) {
+        request.abort();
+      } else {
+        request.continue();
+      }
+    });
+
+    await ensureAternosLogin(page);
+    await openServerPage(page);
+
+    if (action === 'start') {
+      await handleGoogleVignette(page);
+      const startButton = await page.$('#start');
+      if (!startButton) throw new Error('Aternos start button not found.');
+      await startButton.click();
+      console.log('✅ Clicked the Aternos start button.');
+      await handleDialogs(page);
+      await handleAdStartPopup(page);
+      await delay(15000);
+      return await readServerInfo(page, 30);
+    }
+
+    if (action === 'stop') {
+      const stopButton = await page.$('#stop');
+      if (!stopButton) throw new Error('Aternos stop button not found; the server may already be stopped.');
+      await stopButton.click();
+      console.log('🛑 Clicked the Aternos stop button.');
+      await handleDialogs(page);
+      return await readServerInfo(page, 15, 'Offline');
+    }
+
+    return await readServerInfo(page, 3);
+  } finally {
+    activeBrowsers.delete(browser);
+    await closeBrowser(browser, `${action} action`);
+  }
+}
+
+function queueAternosAction(action) {
+  const actionPromise = actionQueue.then(() => executeAternosAction(action));
+  actionQueue = actionPromise.catch(() => {});
+  return actionPromise;
+}
+
+function formatServerInfo(action, info) {
+  const title = action === 'status'
+    ? 'Aternos server status'
+    : `Aternos server ${action} request finished`;
+  return [
+    `**${title}**`,
+    `**Status:** ${info.status}`,
+    `**IP:** \`${info.ip}\``,
+    `**Players:** ${info.players}`,
+    `**Version:** ${info.version}`,
+  ].join('\n');
+}
+
+async function sendWebhookStatus(action, info) {
+  if (!statusWebhook) return null;
+
+  try {
+    await statusWebhook.send({
+      embeds: [
+        new EmbedBuilder()
+          .setTitle(`Aternos server: ${info.status}`)
+          .setDescription(`Action: ${action}`)
+          .addFields(
+            { name: 'IP', value: info.ip, inline: true },
+            { name: 'Players', value: info.players, inline: true },
+            { name: 'Version', value: info.version, inline: true },
+          )
+          .setTimestamp(),
+      ],
+    });
+    return null;
+  } catch (error) {
+    console.error('❌ Failed to send the Aternos status webhook update:', error);
+    return '⚠️ The server action completed, but the webhook status update failed.';
+  }
+}
+
+async function runAndReport(action, sendReply) {
+  const info = await queueAternosAction(action);
+  const webhookWarning = await sendWebhookStatus(action, info);
+  const response = formatServerInfo(action, info);
+  await sendReply(webhookWarning ? `${response}\n\n${webhookWarning}` : response);
+}
+
+async function registerSlashCommands(readyClient) {
+  const applicationId = process.env.DISCORD_CLIENT_ID || readyClient.user.id;
+  const guildId = process.env.DISCORD_GUILD_ID?.trim();
+  const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
+  const route = guildId
+    ? Routes.applicationGuildCommands(applicationId, guildId)
+    : Routes.applicationCommands(applicationId);
+
+  console.log(`📝 Registering ${slashCommands.length} slash commands${guildId ? ` for guild ${guildId}` : ' globally'}.`);
+  await rest.put(route, { body: slashCommands.map(command => command.toJSON()) });
+  console.log('✅ Slash commands registered.');
+}
+
+client.once(Events.ClientReady, async readyClient => {
+  console.log(`🤖 Bot started and logged in as ${readyClient.user.tag}.`);
+  try {
+    await registerSlashCommands(readyClient);
+  } catch (error) {
+    console.error('❌ Slash command registration failed:', error);
   }
 });
 
-client.login(process.env.DISCORD_TOKEN);
+client.on(Events.MessageCreate, async message => {
+  if (message.author.bot) return;
+  const command = message.content.trim().toLowerCase();
+  if (!['!start', '!stop', '!status'].includes(command)) return;
+
+  const action = command.slice(1);
+  const statusMessage = await message.reply(`⏳ Running Aternos ${action}...`);
+  try {
+    await runAndReport(action, text => statusMessage.edit(text));
+  } catch (error) {
+    console.error(`❌ Failed to run prefix command ${command}:`, error);
+    await statusMessage.edit('❌ Aternos action failed. Check the bot logs for details.');
+  }
+});
+
+client.on(Events.InteractionCreate, async interaction => {
+  if (!interaction.isChatInputCommand() || !['start', 'stop', 'status'].includes(interaction.commandName)) return;
+
+  await interaction.deferReply();
+  try {
+    await runAndReport(interaction.commandName, text => interaction.editReply(text));
+  } catch (error) {
+    console.error(`❌ Failed to run slash command /${interaction.commandName}:`, error);
+    await interaction.editReply('❌ Aternos action failed. Check the bot logs for details.');
+  }
+});
+
+async function shutdown(signal) {
+  console.log(`\n🛑 Received ${signal}; closing Chromium and Discord connections.`);
+  await Promise.all([...activeBrowsers].map(browser => closeBrowser(browser, signal)));
+  client.destroy();
+  statusWebhook?.destroy();
+}
+
+process.once('SIGINT', () => void shutdown('SIGINT'));
+process.once('SIGTERM', () => void shutdown('SIGTERM'));
+
+if (!process.env.DISCORD_TOKEN) {
+  console.error('❌ DISCORD_TOKEN is required.');
+  process.exitCode = 1;
+} else {
+  console.log('🚀 Starting Aternos Discord bot.');
+  client.login(process.env.DISCORD_TOKEN).catch(error => {
+    console.error('❌ Discord login failed:', error);
+    process.exitCode = 1;
+    client.destroy();
+  });
+}
