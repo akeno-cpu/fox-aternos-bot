@@ -35,11 +35,16 @@ RUN apt-get update \
     && chmod 700 /tmp/puppeteer /tmp/puppeteer/crashpad /tmp/.org.chromium.Chromium \
     && chown -R node:node /data /tmp/puppeteer /tmp/.org.chromium.Chromium
 
+ARG BUILD_ID=2026-12-30-containers-v2
+ENV BUILD_ID=$BUILD_ID
+
 COPY package*.json ./
 RUN npm install --omit=dev \
+    && npm cache clean --force \
     && npx puppeteer browsers install chrome \
-    && mkdir -p /app/.cache/puppeteer \
-    && chown -R node:node /app/.cache/puppeteer
+    && mkdir -p /app/.cache/puppeteer /tmp/puppeteer/crashpad \
+    && chmod -R 700 /tmp/puppeteer \
+    && chown -R node:node /app/.cache/puppeteer /tmp/puppeteer
 
 COPY --chown=node:node . .
 

@@ -36,6 +36,8 @@ async function launchBrowser() {
   process.env.HOME = process.env.HOME || '/tmp';
   process.env.TMPDIR = chromiumTempDir;
   process.env.CHROME_CRASH_HANDLER = '0';
+  process.env.XDG_CONFIG_HOME = '/tmp';
+  process.env.XDG_CACHE_HOME = '/tmp';
 
   if (process.env.PUPPETEER_CACHE_DIR) {
     delete process.env.PUPPETEER_EXECUTABLE_PATH;
@@ -59,6 +61,7 @@ async function launchBrowser() {
       '--disable-breakpad',
       '--disable-crashpad',
       '--disable-features=Crashpad',
+      `--crash-dumps-dir=${chromiumTempDir}/crashpad`,
       '--window-size=1280,720',
     ],
     defaultViewport: { width: 1280, height: 720 },
