@@ -20,6 +20,37 @@ function getUserDataDir() {
   }
 }
 
+function isExecutable(file) {
+  try {
+    fs.accessSync(file, fs.constants.X_OK);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function findManagedExecutable(cacheDir) {
+  const candidates = [];
+
+  function walk(directory) {
+    if (!fs.existsSync(directory)) return;
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const fullPath = path.join(directory, entry.name);
+      if (entry.isDirectory()) walk(fullPath);
+      else if (/^chrome-headless-shell$/.test(entry.name) || /^chrome$/.test(entry.name)) {
+        candidates.push(fullPath);
+      }
+    }
+  }
+
+  walk(cacheDir);
+  const headlessShell = candidates.find(file => file.includes('chrome-headless-shell') && isExecutable(file));
+  if (headlessShell) return headlessShell;
+
+  const chrome = candidates.find(file => /\/chrome-linux64\/chrome$/.test(file) && isExecutable(file));
+  return chrome || null;
+}
+
 async function launchBrowser() {
   const userDataDir = getUserDataDir();
   console.log(`🌐 Launching Chromium with profile "${userDataDir}".`);
@@ -44,7 +75,8 @@ async function launchBrowser() {
   }
 
   const executableOverride = process.env.PUPPETEER_EXECUTABLE_PATH?.trim();
-  const resolvedExecutable = executableOverride || await puppeteer.executablePath();
+  const managedCache = process.env.PUPPETEER_CACHE_DIR || chromiumTempDir;
+  const resolvedExecutable = executableOverride || findManagedExecutable(managedCache) || await puppeteer.executablePath();
   console.log(`🧭 Chromium executable: ${resolvedExecutable}`);
 
   return puppeteer.launch({

@@ -41,6 +41,7 @@ ENV BUILD_ID=$BUILD_ID
 COPY package*.json ./
 RUN npm install --omit=dev \
     && npm cache clean --force \
+    && npx puppeteer browsers install chrome-headless-shell \
     && npx puppeteer browsers install chrome \
     && mkdir -p /app/.cache/puppeteer /tmp/puppeteer/crashpad \
     && chmod -R 700 /tmp/puppeteer \
