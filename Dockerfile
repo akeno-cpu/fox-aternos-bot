@@ -2,6 +2,8 @@ FROM node:20-bookworm-slim
 
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
+    PUPPETEER_HEADLESS=true \
+    PUPPETEER_DATA_DIR=/data/puppeteer-profile \
     NODE_ENV=production
 
 WORKDIR /app

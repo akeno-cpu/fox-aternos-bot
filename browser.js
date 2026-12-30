@@ -24,9 +24,11 @@ async function launchBrowser() {
   const userDataDir = getUserDataDir();
   console.log(`🌐 Launching Chromium with profile "${userDataDir}".`);
 
+  const headless = process.env.PUPPETEER_HEADLESS === 'false' ? false : 'new';
+
   return puppeteer.launch({
     executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || '/usr/bin/chromium',
-    headless: 'new',
+    headless,
     userDataDir,
     args: [
       '--no-sandbox',
@@ -34,7 +36,6 @@ async function launchBrowser() {
       '--disable-dev-shm-usage',
       '--disable-gpu',
       '--no-zygote',
-      '--single-process',
       '--window-size=1280,720',
     ],
     defaultViewport: { width: 1280, height: 720 },

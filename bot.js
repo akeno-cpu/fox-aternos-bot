@@ -14,6 +14,7 @@ require('dotenv').config();
 const ATERNOS_GO_URL = 'https://aternos.org/go/';
 const ATERNOS_SERVERS_URL = 'https://aternos.org/servers/';
 const activeBrowsers = new Set();
+let sharedBrowser = null;
 let actionQueue = Promise.resolve();
 const slashCommands = [
   new SlashCommandBuilder().setName('start').setDescription('Start the Aternos server'),
@@ -27,6 +28,10 @@ const client = new Client({
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
   ],
+});
+
+client.on(Events.Error, error => {
+  console.error('❌ Discord client error:', error);
 });
 
 const webhookId = process.env.WEBHOOK_ID?.trim();
@@ -55,12 +60,22 @@ async function closeBrowser(browser, reason) {
 
 async function ensureAternosLogin(page) {
   await page.goto(ATERNOS_SERVERS_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
-  if (await page.$('div.server-body')) {
+  const initialPageText = await page.evaluate(() => document.body.innerText).catch(() => '');
+  if ((await page.title()).includes('Just a moment') || initialPageText.includes('Performing security verification')) {
+    throw new Error('Aternos is showing a Cloudflare security check. Use PUPPETEER_HEADLESS=false locally and complete the check in Chromium.');
+  }
+
+  try {
+    await page.waitForSelector('div.server-body', { timeout: 15000 });
     console.log('🔐 Reusing the persisted Aternos login session.');
     return;
+  } catch (_) {
+    // The server card may load slowly or the session may be missing.
   }
 
   await page.goto(ATERNOS_GO_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await delay(3000);
+
   const alreadyLoggedIn = await page.$('a[href="/servers/"]');
   if (alreadyLoggedIn) {
     console.log('🔐 Aternos session is already logged in.');
@@ -69,6 +84,12 @@ async function ensureAternosLogin(page) {
     const loginFrame = page.frames().find(frame => frame.url().includes('aternos'));
     if (!loginFrame) throw new Error('Aternos login form was not found.');
 
+    const cloudflareChallenge = await page.$('iframe[src*="challenges.cloudflare.com"]');
+    if (cloudflareChallenge) {
+      throw new Error('Aternos is showing a Cloudflare challenge. Run manual-login.js with PUPPETEER_HEADLESS=false, complete the challenge/login, and preserve the Chromium profile.');
+    }
+
+    await delay(3000);
     const usernameInput = await loginFrame.$('input#user');
     if (!usernameInput) throw new Error('Aternos login form is missing its username field.');
 
@@ -94,10 +115,15 @@ async function ensureAternosLogin(page) {
 }
 
 async function openServerPage(page) {
-  const serverSelector = 'div.server-body';
-  await page.waitForSelector(serverSelector, { timeout: 20000 });
-  await page.click(serverSelector);
-  await page.waitForSelector('#start, #stop', { timeout: 20000 });
+  await page.goto('https://aternos.org/server/', { waitUntil: 'domcontentloaded', timeout: 60000 });
+
+  try {
+    await page.waitForSelector('#start, #stop', { timeout: 30000 });
+  } catch (error) {
+    const title = await page.title().catch(() => 'Unknown');
+    const url = page.url();
+    throw new Error(`Aternos server controls did not load (URL: ${url}, title: ${title}).`);
+  }
 }
 
 async function handleGoogleVignette(page) {
@@ -170,12 +196,23 @@ async function readServerInfo(page, maxAttempts = 1, expectedStatus) {
   throw new Error('Unable to read Aternos server status.');
 }
 
+async function getSharedBrowser() {
+  if (sharedBrowser?.connected) return sharedBrowser;
+
+  sharedBrowser = await launchBrowser();
+  activeBrowsers.add(sharedBrowser);
+  sharedBrowser.once('disconnected', () => {
+    activeBrowsers.delete(sharedBrowser);
+    sharedBrowser = null;
+  });
+  return sharedBrowser;
+}
+
 async function executeAternosAction(action) {
-  const browser = await launchBrowser();
-  activeBrowsers.add(browser);
+  const browser = await getSharedBrowser();
+  const page = await browser.newPage();
 
   try {
-    const page = await browser.newPage();
     await page.setRequestInterception(true);
     page.on('request', request => {
       if (['image', 'stylesheet', 'font'].includes(request.resourceType())) {
@@ -196,7 +233,6 @@ async function executeAternosAction(action) {
       console.log('✅ Clicked the Aternos start button.');
       await handleDialogs(page);
       await handleAdStartPopup(page);
-      await delay(15000);
       return await readServerInfo(page, 30);
     }
 
@@ -211,8 +247,9 @@ async function executeAternosAction(action) {
 
     return await readServerInfo(page, 3);
   } finally {
-    activeBrowsers.delete(browser);
-    await closeBrowser(browser, `${action} action`);
+    await page.close().catch(error => {
+      console.error('Could not close the Aternos page cleanly:', error);
+    });
   }
 }
 
@@ -306,12 +343,23 @@ client.on(Events.MessageCreate, async message => {
 client.on(Events.InteractionCreate, async interaction => {
   if (!interaction.isChatInputCommand() || !['start', 'stop', 'status'].includes(interaction.commandName)) return;
 
-  await interaction.deferReply();
   try {
-    await runAndReport(interaction.commandName, text => interaction.editReply(text));
+    await interaction.deferReply();
+    await runAndReport(interaction.commandName, async text => {
+      await interaction.editReply(text);
+    });
   } catch (error) {
+    if (error?.code === 10062) {
+      console.warn(`⚠️ Slash command /${interaction.commandName} expired before the bot could respond.`);
+      return;
+    }
+
     console.error(`❌ Failed to run slash command /${interaction.commandName}:`, error);
-    await interaction.editReply('❌ Aternos action failed. Check the bot logs for details.');
+    if (interaction.deferred) {
+      await interaction.editReply('❌ Aternos action failed. Check the bot logs for details.').catch(replyError => {
+        console.error('❌ Failed to send the slash command error reply:', replyError);
+      });
+    }
   }
 });
 
