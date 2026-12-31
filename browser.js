@@ -1,4 +1,5 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const puppeteer = require('puppeteer');
 
@@ -70,13 +71,21 @@ async function launchBrowser() {
   process.env.XDG_CONFIG_HOME = '/tmp';
   process.env.XDG_CACHE_HOME = '/tmp';
 
-  if (process.env.PUPPETEER_CACHE_DIR) {
+  if (process.env.PUPPETEER_IMAGE_CACHE_DIR || process.env.PUPPETEER_CACHE_DIR) {
     delete process.env.PUPPETEER_EXECUTABLE_PATH;
   }
 
+  const cacheDirectories = [
+    process.env.PUPPETEER_IMAGE_CACHE_DIR,
+    path.join(os.homedir(), '.cache', 'puppeteer'),
+    process.env.PUPPETEER_CACHE_DIR,
+    chromiumTempDir,
+  ].filter((directory, index, directories) => directory && directories.indexOf(directory) === index);
+  const managedExecutable = cacheDirectories
+    .map(directory => findManagedExecutable(directory))
+    .find(Boolean);
   const executableOverride = process.env.PUPPETEER_EXECUTABLE_PATH?.trim();
-  const managedCache = process.env.PUPPETEER_CACHE_DIR || chromiumTempDir;
-  const resolvedExecutable = executableOverride || findManagedExecutable(managedCache) || await puppeteer.executablePath();
+  const resolvedExecutable = managedExecutable || executableOverride || await puppeteer.executablePath();
   console.log(`🧭 Chromium executable: ${resolvedExecutable}`);
 
   return puppeteer.launch({

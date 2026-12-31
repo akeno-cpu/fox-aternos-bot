@@ -11,6 +11,9 @@ const {
 const { launchBrowser } = require('./browser');
 require('dotenv').config();
 
+console.log(`📦 Docker build: ${process.env.BUILD_ID || 'source checkout'}`);
+console.log(`🧭 Puppeteer cache: ${process.env.PUPPETEER_CACHE_DIR || 'default'}`);
+
 const ATERNOS_GO_URL = 'https://aternos.org/go/';
 const ATERNOS_SERVERS_URL = 'https://aternos.org/servers/';
 const activeBrowsers = new Set();
@@ -385,5 +388,3 @@ if (!process.env.DISCORD_TOKEN) {
   });
 }
 
-console.log(`📦 Docker build: ${process.env.BUILD_ID || 'source checkout'}`);
-console.log(`🧭 Puppeteer cache: ${process.env.PUPPETEER_CACHE_DIR || 'default'} `);
