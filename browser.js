@@ -115,6 +115,7 @@ async function launchBrowser() {
       '--disable-features=Crashpad',
       `--crash-dumps-dir=${chromiumTempDir}/crashpad`,
       '--window-size=1280,720',
+      ...(headless ? ['--no-zygote', '--single-process'] : []),
     ],
     defaultViewport: { width: 1280, height: 720 },
   });
