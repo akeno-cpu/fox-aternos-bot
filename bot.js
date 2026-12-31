@@ -40,11 +40,13 @@ client.on(Events.Error, error => {
 const webhookId = process.env.WEBHOOK_ID?.trim();
 const webhookToken = process.env.WEBHOOK_TOKEN?.trim();
 let statusWebhook;
+const validWebhookId = Boolean(webhookId && /^\d+$/.test(webhookId));
+const validWebhookToken = Boolean(webhookToken && !webhookToken.startsWith('your-'));
 
-if (webhookId && webhookToken) {
+if (validWebhookId && validWebhookToken) {
   statusWebhook = new WebhookClient({ id: webhookId, token: webhookToken });
 } else if (webhookId || webhookToken) {
-  console.error('⚠️ WEBHOOK_ID and WEBHOOK_TOKEN must both be set; webhook updates are disabled.');
+  console.warn('⚠️ WEBHOOK_ID and WEBHOOK_TOKEN must contain real webhook credentials; webhook updates are disabled.');
 } else {
   console.warn('ℹ️ WEBHOOK_ID and WEBHOOK_TOKEN are not set; webhook updates are disabled.');
 }
