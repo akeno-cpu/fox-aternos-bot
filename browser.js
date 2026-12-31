@@ -4,19 +4,30 @@ const path = require('path');
 const puppeteer = require('puppeteer');
 
 function getUserDataDir() {
-  const configuredDir = process.env.PUPPETEER_DATA_DIR || '/data/puppeteer-profile';
-  try {
-    fs.mkdirSync(configuredDir, { recursive: true });
-    fs.accessSync(configuredDir, fs.constants.R_OK | fs.constants.W_OK);
-    return configuredDir;
-  } catch (error) {
-    if (configuredDir === './puppeteer-profile') throw error;
+  const configuredDir = process.env.PUPPETEER_DATA_DIR?.trim();
+  const isProduction = process.env.NODE_ENV === 'production';
+  let userDataDir;
 
-    const fallbackDir = path.resolve('./puppeteer-profile');
-    console.warn(`⚠️ Cannot use Puppeteer profile directory "${configuredDir}": ${error.message}`);
+  if (isProduction && configuredDir && !path.isAbsolute(configuredDir)) {
+    console.warn(`⚠️ Ignoring relative PUPPETEER_DATA_DIR in production: "${configuredDir}".`);
+    userDataDir = '/data/puppeteer-profile';
+  } else {
+    userDataDir = path.resolve(configuredDir || (isProduction ? '/data/puppeteer-profile' : './puppeteer-profile'));
+  }
+
+  try {
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.accessSync(userDataDir, fs.constants.R_OK | fs.constants.W_OK);
+    console.log(`💾 Using Chromium profile directory "${userDataDir}".`);
+    return userDataDir;
+  } catch (error) {
+    if (!isProduction || userDataDir === '/tmp/puppeteer-profile') throw error;
+
+    const fallbackDir = '/tmp/puppeteer-profile';
+    console.warn(`⚠️ Cannot use Chromium profile directory "${userDataDir}": ${error.message}`);
     fs.mkdirSync(fallbackDir, { recursive: true });
     fs.accessSync(fallbackDir, fs.constants.R_OK | fs.constants.W_OK);
-    console.warn(`⚠️ Using fallback Puppeteer profile directory "${fallbackDir}".`);
+    console.warn(`⚠️ Using temporary profile "${fallbackDir}"; its Aternos session will not persist across restarts.`);
     return fallbackDir;
   }
 }

@@ -8,7 +8,7 @@ ENV PUPPETEER_SKIP_DOWNLOAD=true \
     PUPPETEER_TEMP_DIR=/tmp/puppeteer \
     CHROME_CRASH_HANDLER=0 \
     NODE_ENV=production \
-    BUILD_ID=deplexo-puppeteer-26.3.0
+    BUILD_ID=deplexo-puppeteer-26.3.0-profilefix-20261231
 
 WORKDIR /app
 
